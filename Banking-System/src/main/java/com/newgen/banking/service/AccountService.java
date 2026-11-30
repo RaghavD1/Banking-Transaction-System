@@ -1,14 +1,15 @@
-
 package com.newgen.banking.service;
 
 import com.newgen.banking.entity.Account;
 import com.newgen.banking.entity.Customer;
 import com.newgen.banking.repository.AccountRepository;
 import com.newgen.banking.repository.CustomerRepository;
+import com.newgen.banking.exception.AccountNotFoundException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.util.Optional;
+import java.util.List;
 
 @Service
 public class AccountService {
@@ -24,14 +25,16 @@ public class AccountService {
         this.customerRepository = customerRepository;
     }
 
+    @Transactional
     public Account createAccount(Long customerId, String accountNumber) {
 
         Customer customer = customerRepository.findById(customerId)
                 .orElseThrow(() ->
-                        new RuntimeException("Customer not found"));
+                        new AccountNotFoundException("Customer not found"));
 
-        if (accountRepository.findByAccountNumber(accountNumber).isPresent()) {
-            throw new IllegalArgumentException("Account number already exists");
+        if (accountRepository.existsByAccountNumber(accountNumber)) {
+            throw new IllegalArgumentException(
+                    "Account number already exists");
         }
 
         Account account = new Account();
@@ -42,17 +45,30 @@ public class AccountService {
         return accountRepository.save(account);
     }
 
+    @Transactional(readOnly = true)
+    public List<Account> getAllAccounts() {
+        return accountRepository.findAll();
+    }
+
+    @Transactional(readOnly = true)
+    public Account getAccountById(Long id) {
+
+        return accountRepository.findById(id)
+                .orElseThrow(() ->
+                        new AccountNotFoundException("Account not found"));
+    }
+
+    @Transactional(readOnly = true)
     public Account getAccount(String accountNumber) {
 
         return accountRepository.findByAccountNumber(accountNumber)
                 .orElseThrow(() ->
-                        new RuntimeException("Account not found"));
+                        new AccountNotFoundException("Account not found"));
     }
 
+    @Transactional(readOnly = true)
     public BigDecimal getBalance(String accountNumber) {
 
-        Account account = getAccount(accountNumber);
-
-        return account.getBalance();
+        return getAccount(accountNumber).getBalance();
     }
 }
