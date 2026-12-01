@@ -12,6 +12,7 @@ import com.newgen.banking.exception.DuplicateTransactionException;
 import com.newgen.banking.exception.InsufficientBalanceException;
 import com.newgen.banking.exception.InvalidTransactionException;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -63,15 +64,18 @@ public class TransactionService {
             return saveTransaction(
                     account, amount, TransactionType.DEPOSIT, transactionId);
 
+        } catch (DataIntegrityViolationException exception) {
+
+            handleDatabaseFailure(
+                    exception, transactionId, accountNumber, amount, "DEPOSIT");
+
+            throw exception;
+
         } catch (RuntimeException exception) {
 
-            failedTransactionService.recordFailure(
-                    transactionId,
-                    accountNumber,
-                    amount,
-                    "DEPOSIT",
-                    exception.getMessage()
-            );
+            recordFailure(
+                    transactionId, accountNumber, amount,
+                    "DEPOSIT", exception.getMessage());
 
             throw exception;
         }
@@ -107,15 +111,18 @@ public class TransactionService {
             return saveTransaction(
                     account, amount, TransactionType.WITHDRAWAL, transactionId);
 
+        } catch (DataIntegrityViolationException exception) {
+
+            handleDatabaseFailure(
+                    exception, transactionId, accountNumber, amount, "WITHDRAWAL");
+
+            throw exception;
+
         } catch (RuntimeException exception) {
 
-            failedTransactionService.recordFailure(
-                    transactionId,
-                    accountNumber,
-                    amount,
-                    "WITHDRAWAL",
-                    exception.getMessage()
-            );
+            recordFailure(
+                    transactionId, accountNumber, amount,
+                    "WITHDRAWAL", exception.getMessage());
 
             throw exception;
         }
@@ -140,44 +147,64 @@ public class TransactionService {
                     "Source and destination accounts cannot be the same");
         }
 
-        String firstAccount = fromAccountNumber.compareTo(toAccountNumber) < 0
-                ? fromAccountNumber : toAccountNumber;
+        try {
+            String firstAccount =
+                    fromAccountNumber.compareTo(toAccountNumber) < 0
+                            ? fromAccountNumber : toAccountNumber;
 
-        String secondAccount = fromAccountNumber.compareTo(toAccountNumber) < 0
-                ? toAccountNumber : fromAccountNumber;
+            String secondAccount =
+                    fromAccountNumber.compareTo(toAccountNumber) < 0
+                            ? toAccountNumber : fromAccountNumber;
 
-        Account first = accountRepository
-                .findByAccountNumberForUpdate(firstAccount)
-                .orElseThrow(() ->
-                        new AccountNotFoundException("Account not found"));
+            Account first = accountRepository
+                    .findByAccountNumberForUpdate(firstAccount)
+                    .orElseThrow(() ->
+                            new AccountNotFoundException("Account not found"));
 
-        Account second = accountRepository
-                .findByAccountNumberForUpdate(secondAccount)
-                .orElseThrow(() ->
-                        new AccountNotFoundException("Account not found"));
+            Account second = accountRepository
+                    .findByAccountNumberForUpdate(secondAccount)
+                    .orElseThrow(() ->
+                            new AccountNotFoundException("Account not found"));
 
-        Account source = fromAccountNumber.equals(firstAccount)
-                ? first : second;
+            Account source = fromAccountNumber.equals(firstAccount)
+                    ? first : second;
 
-        Account destination = toAccountNumber.equals(firstAccount)
-                ? first : second;
+            Account destination = toAccountNumber.equals(firstAccount)
+                    ? first : second;
 
-        validateAccount(source);
-        validateAccount(destination);
+            validateAccount(source);
+            validateAccount(destination);
 
-        if (source.getBalance().compareTo(amount) < 0) {
-            throw new InsufficientBalanceException(
-                    "Insufficient balance for transfer");
+            if (source.getBalance().compareTo(amount) < 0) {
+                throw new InsufficientBalanceException(
+                        "Insufficient balance for transfer");
+            }
+
+            source.setBalance(source.getBalance().subtract(amount));
+            destination.setBalance(destination.getBalance().add(amount));
+
+            return saveTransaction(
+                    source,
+                    amount,
+                    TransactionType.TRANSFER,
+                    transactionId);
+
+        } catch (DataIntegrityViolationException exception) {
+
+            handleDatabaseFailure(
+                    exception, transactionId, fromAccountNumber,
+                    amount, "TRANSFER");
+
+            throw exception;
+
+        } catch (RuntimeException exception) {
+
+            recordFailure(
+                    transactionId, fromAccountNumber, amount,
+                    "TRANSFER", exception.getMessage());
+
+            throw exception;
         }
-
-        source.setBalance(source.getBalance().subtract(amount));
-        destination.setBalance(destination.getBalance().add(amount));
-
-        return saveTransaction(
-                source,
-                amount,
-                TransactionType.TRANSFER,
-                transactionId);
     }
 
     // GET TRANSACTION HISTORY
@@ -244,6 +271,70 @@ public class TransactionService {
         }
     }
 
+    // HANDLE DATABASE CONSTRAINT FAILURE
+    private void handleDatabaseFailure(
+            DataIntegrityViolationException exception,
+            String transactionId,
+            String accountNumber,
+            BigDecimal amount,
+            String operation) {
+
+        if (isDuplicateTransactionId(exception)) {
+
+            recordFailure(
+                    transactionId,
+                    accountNumber,
+                    amount,
+                    operation,
+                    "Duplicate transaction ID");
+
+            throw new DuplicateTransactionException(
+                    "Duplicate transaction ID");
+        }
+
+        recordFailure(
+                transactionId,
+                accountNumber,
+                amount,
+                operation,
+                exception.getMessage());
+    }
+
+    // IDENTIFY DUPLICATE TRANSACTION ID ERROR
+    private boolean isDuplicateTransactionId(Throwable exception) {
+
+        Throwable cause = exception;
+
+        while (cause != null) {
+            String message = cause.getMessage();
+
+            if (message != null &&
+                    message.toLowerCase().contains("transaction_id")) {
+                return true;
+            }
+
+            cause = cause.getCause();
+        }
+
+        return false;
+    }
+
+    // RECORD FAILED TRANSACTION
+    private void recordFailure(
+            String transactionId,
+            String accountNumber,
+            BigDecimal amount,
+            String operation,
+            String reason) {
+
+        failedTransactionService.recordFailure(
+                transactionId,
+                accountNumber,
+                amount,
+                operation,
+                reason != null ? reason : "Transaction failed");
+    }
+
     // SAVE TRANSACTION AND AUDIT
     private BankTransaction saveTransaction(
             Account account,
@@ -260,14 +351,13 @@ public class TransactionService {
         transaction.setTransactionId(transactionId);
 
         BankTransaction savedTransaction =
-                transactionRepository.save(transaction);
+                transactionRepository.saveAndFlush(transaction);
 
         saveAudit(
                 transactionId,
                 type.name(),
                 "SUCCESS",
-                "Transaction completed successfully"
-        );
+                "Transaction completed successfully");
 
         return savedTransaction;
     }
