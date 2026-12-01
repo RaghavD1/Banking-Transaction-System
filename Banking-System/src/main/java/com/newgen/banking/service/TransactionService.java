@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @Service
 public class TransactionService {
@@ -23,15 +24,18 @@ public class TransactionService {
     private final AccountRepository accountRepository;
     private final TransactionRepository transactionRepository;
     private final TransactionAuditRepository auditRepository;
+    private final FailedTransactionService failedTransactionService;
 
     public TransactionService(
             AccountRepository accountRepository,
             TransactionRepository transactionRepository,
-            TransactionAuditRepository auditRepository) {
+            TransactionAuditRepository auditRepository,
+            FailedTransactionService failedTransactionService) {
 
         this.accountRepository = accountRepository;
         this.transactionRepository = transactionRepository;
         this.auditRepository = auditRepository;
+        this.failedTransactionService = failedTransactionService;
     }
 
     // DEPOSIT
@@ -41,21 +45,36 @@ public class TransactionService {
             BigDecimal amount,
             String transactionId) {
 
+        validateAccountNumber(accountNumber);
         validateAmount(amount);
         validateTransactionId(transactionId);
         checkDuplicate(transactionId);
 
-        Account account = accountRepository
-                .findByAccountNumberForUpdate(accountNumber)
-                .orElseThrow(() ->
-                        new AccountNotFoundException("Account not found"));
+        try {
+            Account account = accountRepository
+                    .findByAccountNumberForUpdate(accountNumber)
+                    .orElseThrow(() ->
+                            new AccountNotFoundException("Account not found"));
 
-        validateAccount(account);
+            validateAccount(account);
 
-        account.setBalance(account.getBalance().add(amount));
+            account.setBalance(account.getBalance().add(amount));
 
-        return saveTransaction(
-                account, amount, TransactionType.DEPOSIT, transactionId);
+            return saveTransaction(
+                    account, amount, TransactionType.DEPOSIT, transactionId);
+
+        } catch (RuntimeException exception) {
+
+            failedTransactionService.recordFailure(
+                    transactionId,
+                    accountNumber,
+                    amount,
+                    "DEPOSIT",
+                    exception.getMessage()
+            );
+
+            throw exception;
+        }
     }
 
     // WITHDRAW
@@ -65,26 +84,41 @@ public class TransactionService {
             BigDecimal amount,
             String transactionId) {
 
+        validateAccountNumber(accountNumber);
         validateAmount(amount);
         validateTransactionId(transactionId);
         checkDuplicate(transactionId);
 
-        Account account = accountRepository
-                .findByAccountNumberForUpdate(accountNumber)
-                .orElseThrow(() ->
-                        new AccountNotFoundException("Account not found"));
+        try {
+            Account account = accountRepository
+                    .findByAccountNumberForUpdate(accountNumber)
+                    .orElseThrow(() ->
+                            new AccountNotFoundException("Account not found"));
 
-        validateAccount(account);
+            validateAccount(account);
 
-        if (account.getBalance().compareTo(amount) < 0) {
-            throw new InsufficientBalanceException(
-                    "Insufficient balance");
+            if (account.getBalance().compareTo(amount) < 0) {
+                throw new InsufficientBalanceException(
+                        "Insufficient balance");
+            }
+
+            account.setBalance(account.getBalance().subtract(amount));
+
+            return saveTransaction(
+                    account, amount, TransactionType.WITHDRAWAL, transactionId);
+
+        } catch (RuntimeException exception) {
+
+            failedTransactionService.recordFailure(
+                    transactionId,
+                    accountNumber,
+                    amount,
+                    "WITHDRAWAL",
+                    exception.getMessage()
+            );
+
+            throw exception;
         }
-
-        account.setBalance(account.getBalance().subtract(amount));
-
-        return saveTransaction(
-                account, amount, TransactionType.WITHDRAWAL, transactionId);
     }
 
     // TRANSFER
@@ -95,22 +129,17 @@ public class TransactionService {
             BigDecimal amount,
             String transactionId) {
 
+        validateAccountNumber(fromAccountNumber);
+        validateAccountNumber(toAccountNumber);
         validateAmount(amount);
         validateTransactionId(transactionId);
         checkDuplicate(transactionId);
-
-        if (fromAccountNumber == null || toAccountNumber == null ||
-                fromAccountNumber.isBlank() || toAccountNumber.isBlank()) {
-            throw new InvalidTransactionException(
-                    "Source and destination account numbers are required");
-        }
 
         if (fromAccountNumber.equals(toAccountNumber)) {
             throw new InvalidTransactionException(
                     "Source and destination accounts cannot be the same");
         }
 
-        // Lock accounts in a consistent order to reduce deadlocks
         String firstAccount = fromAccountNumber.compareTo(toAccountNumber) < 0
                 ? fromAccountNumber : toAccountNumber;
 
@@ -151,6 +180,30 @@ public class TransactionService {
                 transactionId);
     }
 
+    // GET TRANSACTION HISTORY
+    @Transactional(readOnly = true)
+    public List<BankTransaction> getTransactionHistory(
+            String accountNumber) {
+
+        validateAccountNumber(accountNumber);
+
+        accountRepository.findByAccountNumber(accountNumber)
+                .orElseThrow(() ->
+                        new AccountNotFoundException("Account not found"));
+
+        return transactionRepository
+                .findByAccountAccountNumberOrderByCreatedAtDesc(accountNumber);
+    }
+
+    // VALIDATE ACCOUNT NUMBER
+    private void validateAccountNumber(String accountNumber) {
+
+        if (accountNumber == null || accountNumber.isBlank()) {
+            throw new InvalidTransactionException(
+                    "Account number is required");
+        }
+    }
+
     // VALIDATE AMOUNT
     private void validateAmount(BigDecimal amount) {
 
@@ -166,7 +219,6 @@ public class TransactionService {
     private void validateTransactionId(String transactionId) {
 
         if (transactionId == null || transactionId.isBlank()) {
-
             throw new InvalidTransactionException(
                     "Transaction ID is required");
         }
@@ -187,7 +239,6 @@ public class TransactionService {
     private void validateAccount(Account account) {
 
         if (account.getStatus() != AccountStatus.ACTIVE) {
-
             throw new AccountInactiveException(
                     "Account is not active");
         }

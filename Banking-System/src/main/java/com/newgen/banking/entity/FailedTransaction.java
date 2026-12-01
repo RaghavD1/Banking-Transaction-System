@@ -13,7 +13,7 @@ public class FailedTransaction {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false)
+    @Column(nullable = false, unique = true)
     private String transactionId;
 
     @Column(nullable = false)
@@ -25,7 +25,7 @@ public class FailedTransaction {
     @Column(nullable = false)
     private String operation;
 
-    @Column(nullable = false)
+   @Column(nullable = false, columnDefinition = "TEXT")
     private String failureReason;
 
     @Column(nullable = false)

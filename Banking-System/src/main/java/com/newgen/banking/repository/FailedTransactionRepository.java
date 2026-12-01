@@ -10,4 +10,10 @@ public interface FailedTransactionRepository
         extends JpaRepository<FailedTransaction, Long> {
 
     List<FailedTransaction> findByTransactionId(String transactionId);
+
+    List<FailedTransaction> findByAccountNumber(String accountNumber);
+
+    List<FailedTransaction> findByFailureReason(String failureReason);
+
+    boolean existsByTransactionId(String transactionId);
 }

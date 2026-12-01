@@ -6,14 +6,26 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "bank_transaction")
+@Table(
+    name = "bank_transaction",
+    uniqueConstraints = {
+        @UniqueConstraint(
+            name = "uk_transaction_id",
+            columnNames = "transaction_id"
+        )
+    },
+    indexes = {
+        @Index(name = "idx_transaction_account", columnList = "account_id"),
+        @Index(name = "idx_transaction_created_at", columnList = "created_at")
+    }
+)
 public class BankTransaction {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "transaction_id", nullable = false, unique = true)
+    @Column(name = "transaction_id", nullable = false, length = 100)
     private String transactionId;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -24,11 +36,11 @@ public class BankTransaction {
     private BigDecimal amount;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(nullable = false, length = 20)
     private TransactionType type;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(nullable = false, length = 20)
     private TransactionStatus status;
 
     private String failureReason;
