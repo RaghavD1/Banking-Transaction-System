@@ -1,4 +1,3 @@
-
 package com.newgen.banking.repository;
 
 import com.newgen.banking.entity.Customer;
@@ -9,4 +8,6 @@ import java.util.Optional;
 public interface CustomerRepository extends JpaRepository<Customer, Long> {
 
     Optional<Customer> findByEmail(String email);
+
+    boolean existsByEmail(String email);
 }

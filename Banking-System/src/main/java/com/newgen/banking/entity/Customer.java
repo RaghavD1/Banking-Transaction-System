@@ -2,6 +2,7 @@
 package com.newgen.banking.entity;
 
 import jakarta.persistence.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.time.LocalDateTime;
 
 @Entity
@@ -20,6 +21,10 @@ public class Customer {
 
     @Column(length = 15)
     private String phone;
+
+    @JsonIgnore
+    @Column(length = 255)
+    private String password;
 
     @Column(nullable = false)
     private LocalDateTime createdAt;
@@ -58,6 +63,14 @@ public class Customer {
 
     public void setPhone(String phone) {
         this.phone = phone;
+    }
+
+    public String getPassword() {
+        return password;
+    }
+
+    public void setPassword(String password) {
+        this.password = password;
     }
 
     public LocalDateTime getCreatedAt() {
